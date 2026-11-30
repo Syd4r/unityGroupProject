@@ -1461,8 +1461,8 @@ MonoBehaviour:
     footJoint: {fileID: 1084625818}
     key: 100
   maxChargeTime: 0.8
-  groundedKickSpeedChange: 1
-  groundedHindKickUpSpeedChange: 2
+  groundedKickSpeedChange: 2
+  groundedHindKickUpSpeedChange: 3
 --- !u!1 &758781900
 GameObject:
   m_ObjectHideFlags: 0
