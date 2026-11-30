@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 public class FrogController : MonoBehaviour
@@ -14,6 +15,13 @@ public class FrogController : MonoBehaviour
     private const float GroundProbeDistance = 0.08f;
     private const float FrontLegContribution = 0.35f;
     private const float DefaultSurfaceFriction = 0.6f;
+    private const float SwimPropulsionMultiplier = 1.5f;
+    private const float SwimSteeringVelocityChange = 1f;
+    private const float SwimPivotForwardScale = 0.1f;
+    private const float SwimPivotTurnMultiplier = 1.5f;
+    private const float SwimKickPoseMultiplier = 1.25f;
+    private const float WaterUprightStrength = 24f;
+    private const float WaterUprightDamping = 8f;
     private const float ChargeBarWidth = 34f;
     private const float ChargeBarHeight = 110f;
     private const float ChargeBarGap = 10f;
@@ -40,13 +48,19 @@ public class FrogController : MonoBehaviour
         public bool kicking;
         public readonly Collider footCollider;
         public readonly bool isFrontLeg;
+        public readonly bool isLeftLeg;
         public float kickProgress;
 
-        public LimbState(JointState[] joints, Collider footCollider, bool isFrontLeg)
+        public LimbState(
+            JointState[] joints,
+            Collider footCollider,
+            bool isFrontLeg,
+            bool isLeftLeg)
         {
             this.joints = joints;
             this.footCollider = footCollider;
             this.isFrontLeg = isFrontLeg;
+            this.isLeftLeg = isLeftLeg;
         }
     }
 
@@ -73,7 +87,7 @@ public class FrogController : MonoBehaviour
 
     [Header("Kick")]
     public float maxChargeTime = 0.8f;
-    [Tooltip("Velocity change along each planted leg's extension direction per fully charged kick.")]
+    [Tooltip("Forward velocity change per fully charged planted kick or swimming stroke.")]
     public float groundedKickSpeedChange = 0.85f;
     [Tooltip("Additional upward velocity change per fully charged, planted hind-leg kick.")]
     public float groundedHindKickUpSpeedChange = 1.25f;
@@ -81,18 +95,11 @@ public class FrogController : MonoBehaviour
     private LimbState[] limbStates;
     private Rigidbody torsoBody;
     private Rigidbody[] frogBodies;
+    private readonly HashSet<WaterVolume> waterVolumes = new HashSet<WaterVolume>();
     private readonly RaycastHit[] groundProbeHits = new RaycastHit[16];
 
     private void Awake()
     {
-        if (limbs == null || limbs.Length == 0)
-            FailInitialization("FrogController requires at least one limb assignment.");
-
-        if (maxChargeTime <= 0f ||
-            groundedKickSpeedChange < 0f ||
-            groundedHindKickUpSpeedChange < 0f)
-            FailInitialization("Charge time must be positive and kick propulsion values non-negative.");
-
         limbStates = new LimbState[limbs.Length];
         frogBodies = GetComponentsInChildren<Rigidbody>();
         foreach (Rigidbody body in frogBodies)
@@ -108,13 +115,6 @@ public class FrogController : MonoBehaviour
         for (int i = 0; i < limbs.Length; i++)
         {
             Limb limb = limbs[i];
-            if (limb == null)
-                FailInitialization($"Limb assignment {i} is empty.");
-
-            if (limb.upperJoint == null ||
-                limb.lowerJoint == null ||
-                limb.footJoint == null)
-                FailInitialization($"Limb assignment {i} requires upper, lower, and foot joints.");
 
             ConfigurableJoint[] joints =
             {
@@ -129,10 +129,9 @@ public class FrogController : MonoBehaviour
             Vector3 hipPosition = transform.InverseTransformPoint(
                 limb.upperJoint.transform.position);
             bool isFrontLeg = hipPosition.z > 0f;
+            bool isLeftLeg = hipPosition.x < 0f;
             float[] movementWeights = ReferenceKickProfile;
             Collider footCollider = limb.footJoint.GetComponent<Collider>();
-            if (footCollider == null)
-                FailInitialization($"Foot joint '{limb.footJoint.name}' requires a collider.");
 
             JointState[] jointStates = new JointState[joints.Length];
             float totalLength = 0f;
@@ -149,9 +148,6 @@ public class FrogController : MonoBehaviour
             {
                 ConfigurableJoint joint = joints[j];
                 Rigidbody body = joint.GetComponent<Rigidbody>();
-                if (body == null || body.isKinematic || joint.connectedBody == null)
-                    FailInitialization($"Joint '{joint.name}' requires dynamic, connected rigidbodies.");
-
                 ConfigureJoint(joint);
                 JointState jointState = new JointState(
                     joint,
@@ -161,21 +157,42 @@ public class FrogController : MonoBehaviour
                 jointStates[j] = jointState;
             }
 
-            limbStates[i] = new LimbState(jointStates, footCollider, isFrontLeg);
+            limbStates[i] = new LimbState(
+                jointStates,
+                footCollider,
+                isFrontLeg,
+                isLeftLeg);
         }
 
         if (torsoBody != null)
         {
             torsoBody.interpolation = RigidbodyInterpolation.Interpolate;
         }
-        else
-            FailInitialization("No torso rigidbody is connected to the limbs.");
     }
 
-    private void FailInitialization(string message)
+    public void EnterWater(WaterVolume waterVolume)
     {
-        enabled = false;
-        throw new InvalidOperationException(message);
+        if (waterVolume == null || waterVolumes.Contains(waterVolume))
+            return;
+
+        bool wasInWater = waterVolumes.Count > 0;
+        waterVolumes.Add(waterVolume);
+        if (wasInWater || limbStates == null)
+            return;
+
+        foreach (LimbState state in limbStates)
+        {
+            state.charging = false;
+            state.kicking = false;
+            state.charge = 0f;
+            state.kickProgress = 0f;
+        }
+    }
+
+    public void ExitWater(WaterVolume waterVolume)
+    {
+        if (waterVolume != null)
+            waterVolumes.Remove(waterVolume);
     }
 
     private void Update()
@@ -224,14 +241,35 @@ public class FrogController : MonoBehaviour
             return;
 
         bool hindKickInProgress = false;
+        bool frontLeftSwimKick = false;
+        bool frontRightSwimKick = false;
+        bool backLeftSwimKick = false;
+        bool backRightSwimKick = false;
         foreach (LimbState state in limbStates)
         {
-            if (state != null && !state.isFrontLeg && state.kicking)
-            {
+            if (state == null)
+                continue;
+
+            if (!state.isFrontLeg && state.kicking)
                 hindKickInProgress = true;
-                break;
-            }
+
+            if (waterVolumes.Count == 0 || !state.kicking ||
+                state.kickElapsed >= KickDuration)
+                continue;
+
+            if (state.isFrontLeg && state.isLeftLeg)
+                frontLeftSwimKick = true;
+            else if (state.isFrontLeg)
+                frontRightSwimKick = true;
+            else if (state.isLeftLeg)
+                backLeftSwimKick = true;
+            else
+                backRightSwimKick = true;
         }
+
+        bool diagonalPivot =
+            (frontLeftSwimKick && backRightSwimKick) !=
+            (frontRightSwimKick && backLeftSwimKick);
 
         for (int i = 0; i < limbStates.Length; i++)
         {
@@ -277,6 +315,9 @@ public class FrogController : MonoBehaviour
                 }
             }
 
+            if (waterVolumes.Count > 0 && state.kicking)
+                pose *= SwimKickPoseMultiplier;
+
             if (hindKickInProgress &&
                 state.isFrontLeg &&
                 !state.charging &&
@@ -288,7 +329,12 @@ public class FrogController : MonoBehaviour
 
             ApplyPose(pose, state);
             if (state.kicking && state.kickElapsed < KickDuration)
-                ApplyGroundedKickAssist(state, kickProgressDelta);
+            {
+                if (waterVolumes.Count > 0)
+                    ApplySwimKickAssist(state, kickProgressDelta, diagonalPivot);
+                else
+                    ApplyGroundedKickAssist(state, kickProgressDelta);
+            }
         }
 
         if (!Mathf.Approximately(FrogGravityScale, 1f))
@@ -300,6 +346,86 @@ public class FrogController : MonoBehaviour
                 if (body != null && !body.isKinematic)
                     body.AddForce(gravityAdjustment, ForceMode.Acceleration);
             }
+        }
+
+        if (waterVolumes.Count > 0)
+            ApplyWaterUprightAssist();
+    }
+
+    private void ApplySwimKickAssist(
+        LimbState state,
+        float progressDelta,
+        bool diagonalPivot)
+    {
+        if (waterVolumes.Count == 0 || progressDelta <= 0f || torsoBody == null)
+            return;
+
+        Vector3 up = Physics.gravity.sqrMagnitude > 0.0001f
+            ? -Physics.gravity.normalized
+            : Vector3.up;
+        Vector3 swimDirection = Vector3.ProjectOnPlane(torsoBody.transform.forward, up);
+        if (swimDirection.sqrMagnitude < 0.0001f)
+            return;
+
+        float limbContribution = state.isFrontLeg ? FrontLegContribution : 1f;
+        Vector3 velocityChange =
+            swimDirection.normalized *
+            groundedKickSpeedChange *
+            SwimPropulsionMultiplier *
+            state.kickPower *
+            progressDelta *
+            limbContribution *
+            (diagonalPivot ? SwimPivotForwardScale : 1f);
+
+        float turnDirection = diagonalPivot
+            ? (state.isFrontLeg == state.isLeftLeg ? 1f : -1f)
+            : (state.isLeftLeg ? -1f : 1f);
+        float turnMultiplier = diagonalPivot ? SwimPivotTurnMultiplier : 1f;
+        Vector3 steeringChange =
+            up * turnDirection * SwimSteeringVelocityChange * turnMultiplier *
+            state.kickPower * progressDelta;
+
+        foreach (Rigidbody body in frogBodies)
+        {
+            if (body != null && !body.isKinematic)
+                body.AddForce(velocityChange, ForceMode.VelocityChange);
+        }
+
+        ApplyRigRotation(steeringChange);
+    }
+
+    private void ApplyWaterUprightAssist()
+    {
+        if (torsoBody == null)
+            return;
+
+        Vector3 up = Physics.gravity.sqrMagnitude > 0.0001f
+            ? -Physics.gravity.normalized
+            : Vector3.up;
+        Quaternion toUpright = Quaternion.FromToRotation(torsoBody.transform.up, up);
+        toUpright.ToAngleAxis(out float angle, out Vector3 axis);
+        if (angle > 180f)
+            angle -= 360f;
+
+        Vector3 uprightError = axis * (angle * Mathf.Deg2Rad);
+        Vector3 tiltVelocity = Vector3.ProjectOnPlane(torsoBody.angularVelocity, up);
+        Vector3 angularAcceleration =
+            uprightError * WaterUprightStrength -
+            tiltVelocity * WaterUprightDamping;
+        ApplyRigRotation(angularAcceleration * Time.fixedDeltaTime);
+    }
+
+    private void ApplyRigRotation(Vector3 angularVelocityChange)
+    {
+        Vector3 centerOfMass = torsoBody.worldCenterOfMass;
+        foreach (Rigidbody body in frogBodies)
+        {
+            if (body == null || body.isKinematic)
+                continue;
+
+            Vector3 offset = body.worldCenterOfMass - centerOfMass;
+            body.angularVelocity += angularVelocityChange;
+            body.linearVelocity += Vector3.Cross(angularVelocityChange, offset);
         }
     }
 
