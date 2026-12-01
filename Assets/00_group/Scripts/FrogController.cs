@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-public class FrogController : MonoBehaviour
+public class FrogController : MonoBehaviour, ILogObstacleReceiver
 {
     private const float KickDuration = 0.3f;
     private const float RecoveryDuration = 0.4f;
@@ -28,6 +28,259 @@ public class FrogController : MonoBehaviour
     private const float ChargeUiMargin = 20f;
     private static readonly float[] ReferenceKickProfile = { 0.95f, -1.15f, 0.5f };
     private static readonly Color ChargeBarColor = new Color(0.25f, 0.85f, 0.45f);
+
+    [Header("Log Obstacle")]
+    [Tooltip("Seconds after being thrown by a log before the player can kick again.")]
+    public float logControlLockAfterThrow = 0.4f;
+
+    [Header("Squash")]
+    [Tooltip("Upward pop velocity when the frog recovers from being squashed.")]
+    public float unsquashPopSpeed = 2f;
+    public float squashTime = 0.08f;
+    public float unsquashTime = 0.25f;
+
+    private bool controlLocked;   // blocks key input
+    private bool rigFrozen;       // pauses physics code while an obstacle controls the frog
+    private bool[] savedKinematic;
+    private RigidbodyInterpolation[] savedInterpolation;
+
+    private Transform squashPivot;
+    private Transform originalParent;
+    private Vector3 originalLocalScale;
+    private Coroutine squashRoutine;
+    private Collider[] squashDisabledColliders;
+
+    public bool IsStunned { get; private set; }
+
+    // ---------- Log obstacle ----------
+
+    // Called by LogObstacle. Freezes the whole ragdoll so the log can carry it
+    // by moving this root transform.
+    public void OnGrabbedByLog()
+    {
+        if (IsStunned)
+            return;
+        FreezeRig();
+    }
+
+    // Called by LogObstacle. Unfreezes the ragdoll and launches every body together.
+    public void OnThrownByLog(Vector3 launchVelocity)
+    {
+        if (IsStunned)
+            return;
+        ReleaseRig(launchVelocity, logControlLockAfterThrow);
+    }
+
+    // ---------- Squash and stun (FallingTree) ----------
+
+    /// <summary>Freezes the frog and flattens it against the ground.</summary>
+    public void Squash(float flatten, float spread)
+    {
+        if (IsStunned)
+            return;
+
+        IsStunned = true;
+        FreezeRig();
+
+        // Scale around a point on the ground under the frog. The root object may sit
+        // far from the ragdoll, so a temporary pivot is used instead of the root.
+        Bounds bounds = GetRigBounds();
+        squashPivot = new GameObject("FrogSquashPivot").transform;
+        squashPivot.SetPositionAndRotation(
+            new Vector3(bounds.center.x, bounds.min.y, bounds.center.z),
+            Quaternion.identity);
+
+        // Turn colliders off while squashed. Otherwise Unity rebuilds every convex
+        // Mesh Collider at the squashed (and skewed) scale each frame, which is slow
+        // and fails on flat meshes. The frog is frozen, so it needs no collisions here.
+        SetSquashCollidersEnabled(false);
+
+        originalParent = transform.parent;
+        originalLocalScale = transform.localScale;
+        transform.SetParent(squashPivot, true);
+
+        if (squashRoutine != null)
+            StopCoroutine(squashRoutine);
+        squashRoutine = StartCoroutine(
+            ScalePivot(new Vector3(spread, flatten, spread), squashTime));
+    }
+
+    /// <summary>Pops the frog back to normal and gives control back after controlLockTime.</summary>
+    public void Unsquash(float controlLockTime)
+    {
+        if (!IsStunned || squashPivot == null)
+            return;
+
+        if (squashRoutine != null)
+            StopCoroutine(squashRoutine);
+        squashRoutine = StartCoroutine(UnsquashRoutine(controlLockTime));
+    }
+
+    private System.Collections.IEnumerator UnsquashRoutine(float controlLockTime)
+    {
+        // Spring back with a little overshoot
+        yield return ScalePivot(new Vector3(0.85f, 1.25f, 0.85f), unsquashTime * 0.5f);
+        yield return ScalePivot(Vector3.one, unsquashTime * 0.5f);
+
+        transform.SetParent(originalParent, true);
+        transform.localScale = originalLocalScale;
+        Destroy(squashPivot.gameObject);
+        squashPivot = null;
+        squashRoutine = null;
+
+        // Back at normal scale, so it's safe to turn collisions on again
+        SetSquashCollidersEnabled(true);
+
+        IsStunned = false;
+        ReleaseRig(Vector3.up * unsquashPopSpeed, controlLockTime);
+    }
+
+    private System.Collections.IEnumerator ScalePivot(Vector3 target, float duration)
+    {
+        Vector3 start = squashPivot.localScale;
+        float t = 0f;
+        while (t < duration)
+        {
+            t += Time.deltaTime;
+            squashPivot.localScale = Vector3.Lerp(start, target, Mathf.Clamp01(t / duration));
+            yield return null;
+        }
+        squashPivot.localScale = target;
+    }
+
+    private Bounds GetRigBounds()
+    {
+        Bounds bounds = new Bounds(torsoBody != null ? torsoBody.worldCenterOfMass : transform.position, Vector3.zero);
+        foreach (Collider c in GetComponentsInChildren<Collider>())
+        {
+            if (c != null && c.enabled && !c.isTrigger)
+                bounds.Encapsulate(c.bounds);
+        }
+        return bounds;
+    }
+
+    private void OnDisable()
+    {
+        // Never leave the frog stuck under a temporary pivot
+        if (squashPivot != null)
+        {
+            transform.SetParent(originalParent, true);
+            transform.localScale = originalLocalScale;
+            Destroy(squashPivot.gameObject);
+            squashPivot = null;
+            SetSquashCollidersEnabled(true);
+            IsStunned = false;
+        }
+    }
+
+    private void SetSquashCollidersEnabled(bool enable)
+    {
+        if (!enable)
+        {
+            var disabled = new List<Collider>();
+            foreach (Collider c in GetComponentsInChildren<Collider>())
+            {
+                // Leave triggers alone so water detection keeps working
+                if (c != null && c.enabled && !c.isTrigger)
+                {
+                    c.enabled = false;
+                    disabled.Add(c);
+                }
+            }
+            squashDisabledColliders = disabled.ToArray();
+            return;
+        }
+
+        if (squashDisabledColliders == null)
+            return;
+        foreach (Collider c in squashDisabledColliders)
+        {
+            if (c != null)
+                c.enabled = true;
+        }
+        squashDisabledColliders = null;
+    }
+
+    // ---------- Shared freeze / release ----------
+
+    private void FreezeRig()
+    {
+        controlLocked = true;
+        CancelInvoke(nameof(Unlock));
+        ResetLimbStates();
+
+        if (rigFrozen)
+            return;
+        rigFrozen = true;
+
+        savedKinematic = new bool[frogBodies.Length];
+        savedInterpolation = new RigidbodyInterpolation[frogBodies.Length];
+        for (int i = 0; i < frogBodies.Length; i++)
+        {
+            Rigidbody body = frogBodies[i];
+            if (body == null)
+                continue;
+
+            savedKinematic[i] = body.isKinematic;
+            savedInterpolation[i] = body.interpolation;
+
+            if (!body.isKinematic)
+            {
+                body.linearVelocity = Vector3.zero;
+                body.angularVelocity = Vector3.zero;
+            }
+
+            // Interpolation would fight obstacles moving the transforms directly
+            body.interpolation = RigidbodyInterpolation.None;
+            body.isKinematic = true;
+        }
+    }
+
+    private void ReleaseRig(Vector3 launchVelocity, float controlLockTime)
+    {
+        if (!rigFrozen)
+            return;
+
+        for (int i = 0; i < frogBodies.Length; i++)
+        {
+            Rigidbody body = frogBodies[i];
+            if (body == null)
+                continue;
+
+            body.isKinematic = savedKinematic != null && savedKinematic[i];
+            if (savedInterpolation != null)
+                body.interpolation = savedInterpolation[i];
+
+            if (!body.isKinematic)
+            {
+                body.linearVelocity = launchVelocity;
+                body.angularVelocity = Vector3.zero;
+                body.WakeUp();
+            }
+        }
+
+        rigFrozen = false;
+        Invoke(nameof(Unlock), controlLockTime);
+    }
+
+    private void Unlock() => controlLocked = false;
+
+    private void ResetLimbStates()
+    {
+        if (limbStates == null)
+            return;
+
+        foreach (LimbState state in limbStates)
+        {
+            if (state == null)
+                continue;
+
+            state.charging = false;
+            state.kicking = false;
+            state.charge = 0f;
+            state.kickProgress = 0f;
+        }
+    }
 
     [Serializable]
     public class Limb
@@ -177,16 +430,10 @@ public class FrogController : MonoBehaviour
 
         bool wasInWater = waterVolumes.Count > 0;
         waterVolumes.Add(waterVolume);
-        if (wasInWater || limbStates == null)
+        if (wasInWater)
             return;
 
-        foreach (LimbState state in limbStates)
-        {
-            state.charging = false;
-            state.kicking = false;
-            state.charge = 0f;
-            state.kickProgress = 0f;
-        }
+        ResetLimbStates();
     }
 
     public void ExitWater(WaterVolume waterVolume)
@@ -197,7 +444,7 @@ public class FrogController : MonoBehaviour
 
     private void Update()
     {
-        if (limbStates == null)
+        if (limbStates == null || controlLocked)
             return;
 
         for (int i = 0; i < limbs.Length; i++)
@@ -237,7 +484,8 @@ public class FrogController : MonoBehaviour
 
     private void FixedUpdate()
     {
-        if (limbStates == null)
+        // While the log holds the frog, all bodies are kinematic and the log drives them
+        if (limbStates == null || rigFrozen)
             return;
 
         bool hindKickInProgress = false;
