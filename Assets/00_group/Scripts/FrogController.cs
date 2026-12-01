@@ -744,8 +744,11 @@ public class FrogController : MonoBehaviour, ILogObstacleReceiver
         ConfigurableJoint upperJoint = state.joints[0].joint;
         Vector3 hipPosition = upperJoint.connectedBody.transform.TransformPoint(
             upperJoint.connectedAnchor);
+        Vector3 initDirection = groundHit.point - hipPosition;
+        Vector3 frogDirection = torsoBody.transform.forward;
+        Vector3 mirroredDirection = Vector3.Reflect(initDirection, Vector3.Cross(frogDirection, Vector3.up));
         Vector3 propulsionDirection = Vector3.ProjectOnPlane(
-            groundHit.point - hipPosition,
+            mirroredDirection,
             groundHit.normal);
         if (propulsionDirection.sqrMagnitude < 0.0001f)
             return;
