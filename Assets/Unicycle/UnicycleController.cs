@@ -6,11 +6,17 @@ using UnityEngine.InputSystem;
 #endif
 
 /// <summary>
-/// QWOP-style unicycle for Frogathon.
-///   Q / E  = back legs: hold to charge, release to pedal. Alternate Q, E, Q, E to ride.
-///   A / D  = front legs: hold to stick a leg out and lean that way (A = left, D = right).
-///   A + D  = T-pose: steadier, but slower.
-/// Leaning also steers: lean right to turn right, lean left to turn left.
+/// QWOP-style unicycle for Frogathon. Keys match the frog's legs on the keyboard:
+///   Q = back-left leg     E = back-right leg     (top row = back legs)
+///   A = front-left leg    D = front-right leg    (bottom row = front legs)
+///
+///   Q / E  = hold to charge, release to pedal. Alternate Q, E, Q, E: each leg tips you
+///            slightly to its side, so a steady rhythm keeps you balanced.
+///   A / D  = stick a front leg out to shift your weight that way (A = left, D = right).
+///            Falling right? Press A. Falling left? Press D.
+///   A + D  = T-pose: much steadier, but slower.
+/// Leaning steers like a real unicycle: lean right to turn right. Riding faster keeps you
+/// more stable. Every lean is recoverable if you react before the Fall Angle.
 /// Lean past the fall angle and the frog croaks, then respawns at the last checkpoint.
 ///
 /// Setup: put this on the root object (with a Rigidbody + collider). Make the frog and
@@ -53,11 +59,17 @@ public class UnicycleController : MonoBehaviour
 
     [Header("Balance")]
     [Tooltip("How fast a lean grows on its own. Higher = harder.")]
-    public float tipStrength = 2.5f;
+    public float tipStrength = 1.2f;
     [Tooltip("Constant random wobble.")]
-    public float randomWobble = 6f;
-    [Tooltip("How strongly a front leg pushes your lean.")]
-    public float legCorrection = 60f;
+    public float randomWobble = 5f;
+    [Tooltip("How strongly a front leg pushes your lean. Keep Leg Correction / Tip Strength above Fall Angle so every lean is recoverable.")]
+    public float legCorrection = 120f;
+    [Tooltip("Seconds for a front leg to fully extend. Lower = snappier balance.")]
+    public float frontLegResponseTime = 0.2f;
+    [Tooltip("Riding fast keeps you upright, like a real wheel. 0 = off.")]
+    public float speedStability = 1.5f;
+    [Tooltip("Caps how fast the lean can change (degrees/second), so wobbles never snap you over instantly.")]
+    public float maxLeanSpeed = 50f;
     public float leanDamping = 0.8f;
     [Tooltip("Lean (degrees) at which you fall.")]
     public float fallAngle = 35f;
@@ -129,8 +141,9 @@ public class UnicycleController : MonoBehaviour
             else
             {
                 // Front legs: extend while held, fold back in when released
-                charge[i] = held ? Mathf.Min(1f, charge[i] + dt / chargeTime)
-                                 : Mathf.Max(0f, charge[i] - dt / chargeTime);
+                float rate = dt / Mathf.Max(0.01f, frontLegResponseTime);
+                charge[i] = held ? Mathf.Min(1f, charge[i] + rate)
+                                 : Mathf.Max(0f, charge[i] - rate);
             }
             wasHeld[i] = held;
         }
@@ -151,9 +164,11 @@ public class UnicycleController : MonoBehaviour
         leanVelocity += tipStrength * lean * dt;
         leanVelocity += noise * dt;
         leanVelocity += (charge[D] - charge[A]) * legCorrection * dt;
+        leanVelocity -= speedStability * (speed / maxSpeed) * lean * dt; // speed helps you stay up
 
         float damping = leanDamping + (IsTPose ? tPoseExtraDamping : 0f);
         leanVelocity -= leanVelocity * damping * dt;
+        leanVelocity = Mathf.Clamp(leanVelocity, -maxLeanSpeed, maxLeanSpeed);
         lean += leanVelocity * dt;
 
         if (Mathf.Abs(lean) > fallAngle) { Croak(); return; }
@@ -178,16 +193,20 @@ public class UnicycleController : MonoBehaviour
     {
         if (c < minPedalCharge) return;
 
+        // Predictable wobble: Q (left leg) tips you left, E (right leg) tips you right.
+        // Alternating Q, E, Q, E cancels out; pressing the same leg twice tips you to that side.
+        float side = leg == Q ? -1f : 1f;
         float power = pedalPower * c;
+        float wobble = pedalWobble * c * 0.5f;
+
         if (leg == lastPedal)
         {
-            // Same leg twice: weak push and a nasty wobble
-            power *= samePedalPenalty;
-            leanVelocity += Random.Range(-1f, 1f) * pedalWobble * 2f;
+            power *= samePedalPenalty; // weak push...
+            wobble *= 3f;              // ...and a big tip to that side
         }
 
         speed = Mathf.Min(maxSpeed, speed + power);
-        leanVelocity += Random.Range(-1f, 1f) * pedalWobble * c;
+        leanVelocity += side * wobble;
         lastPedal = leg;
     }
 
