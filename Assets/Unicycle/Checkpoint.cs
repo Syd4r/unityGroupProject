@@ -16,7 +16,6 @@ public class Checkpoint : MonoBehaviour
     void OnTriggerEnter(Collider other)
     {
         var unicycle = other.GetComponentInParent<UnicycleController>();
-        if (unicycle != null)
-            unicycle.RegisterCheckpoint(transform);
+        if (unicycle != null) unicycle.respawnPoint = transform;
     }
 }
