@@ -44,6 +44,8 @@ public class FrogController : MonoBehaviour, ILogObstacleReceiver
     private bool[] savedKinematic;
     private RigidbodyInterpolation[] savedInterpolation;
 
+    public bool isInWater = false;
+
     private Transform squashPivot;
     private Transform originalParent;
     private Vector3 originalLocalScale;
@@ -58,6 +60,7 @@ public class FrogController : MonoBehaviour, ILogObstacleReceiver
     // by moving this root transform.
     public void OnGrabbedByLog()
     {
+        isInWater = true;
         if (IsStunned)
             return;
         FreezeRig();
@@ -66,6 +69,7 @@ public class FrogController : MonoBehaviour, ILogObstacleReceiver
     // Called by LogObstacle. Unfreezes the ragdoll and launches every body together.
     public void OnThrownByLog(Vector3 launchVelocity)
     {
+        isInWater = false;
         if (IsStunned)
             return;
         ReleaseRig(launchVelocity, logControlLockAfterThrow);
@@ -430,6 +434,7 @@ public class FrogController : MonoBehaviour, ILogObstacleReceiver
 
         bool wasInWater = waterVolumes.Count > 0;
         waterVolumes.Add(waterVolume);
+        isInWater = true;
         if (wasInWater)
             return;
 
@@ -440,6 +445,8 @@ public class FrogController : MonoBehaviour, ILogObstacleReceiver
     {
         if (waterVolume != null)
             waterVolumes.Remove(waterVolume);
+        if (waterVolumes.Count == 0)
+            isInWater = false;
     }
 
     private void Update()
