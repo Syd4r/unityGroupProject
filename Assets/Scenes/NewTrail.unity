@@ -8126,6 +8126,11 @@ MonoBehaviour:
   buoyancy: 0.6
   waterDrag: 2
   angularDrag: 1.5
+  ripple: {fileID: 8310324227088012144, guid: 88e7ca846a4ba904fa7d0347063690a5, type: 3}
+  stillInterval: 1.5
+  moveInterval: 0.3
+  minSpeed: 0.6
+  yOffset: 0.01
 --- !u!65 &508242870
 BoxCollider:
   m_ObjectHideFlags: 0
@@ -8172,7 +8177,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 2100000, guid: 80557c527d7acfc42bdaea9dd7fda6d1, type: 2}
+  - {fileID: 2100000, guid: 0b863d63be638074d9f2593ebc5e7d7d, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
