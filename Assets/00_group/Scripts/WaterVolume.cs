@@ -21,6 +21,15 @@ public class WaterVolume : MonoBehaviour
     private readonly Dictionary<Collider, FrogController> frogByCollider =
         new Dictionary<Collider, FrogController>();
 
+    public ParticleSystem ripple;
+    public float stillInterval = 1.0f;
+    public float moveInterval = .3f;
+    public float minSpeed = .6f;
+    public float yOffset = .01f;
+    Dictionary<Collider, float> nextTime = new Dictionary<Collider, float>();
+    Dictionary<Collider, Vector3> lastPos = new Dictionary<Collider, Vector3>();
+    List<Collider> keys = new List<Collider>();
+
     private void Awake()
     {
         waterCollider = GetComponent<Collider>();
@@ -31,8 +40,24 @@ public class WaterVolume : MonoBehaviour
             FailInitialization("Water physics values must be non-negative.");
     }
 
+    void Spawn(Collider other, float scaleMult)
+    {
+        float y = transform.position.y;
+        Bounds b = other.bounds;
+        Vector3 pos = new Vector3(b.center.x, y + yOffset, b.center.z);
+        ParticleSystem ps = Instantiate(ripple, pos, Quaternion.identity);
+        float size = Mathf.Max(b.size.x, b.size.z) * scaleMult;
+        ps.transform.localScale = Vector3.one * size;
+    }
+
     private void OnTriggerEnter(Collider other)
     {
+        if(other.gameObject.tag != "Player")
+        {
+            nextTime[other] = Time.time + moveInterval;
+            lastPos[other] = other.bounds.center;
+        }
+
         Rigidbody body = other.attachedRigidbody;
         if (body != null && !body.isKinematic)
         {
@@ -84,10 +109,35 @@ public class WaterVolume : MonoBehaviour
             if (frog != null)
                 frog.ExitWater(this);
         }
+        nextTime.Remove(other);
+        lastPos.Remove(other);
     }
 
     private void FixedUpdate()
     {
+        keys.Clear();
+        keys.AddRange(nextTime.Keys);
+        foreach(Collider c in keys)
+        {
+            if (c == null)
+            {
+                nextTime.Remove(c);
+                lastPos.Remove(c);
+                continue;
+            }
+            float speed = Vector3.Magnitude(c.attachedRigidbody.linearVelocity);
+            if (speed > minSpeed && nextTime[c] > Time.time + moveInterval)
+            {
+                nextTime[c] = Time.time + moveInterval;
+                Spawn(c, 1f);
+            }
+            if (Time.time < nextTime[c]) continue;
+            bool moving = speed >= minSpeed;
+            Spawn(c, 1f);
+            nextTime[c] = Time.time + (moving ? moveInterval : stillInterval) * UnityEngine.Random.Range(.8f, 1.2f) ;
+            Debug.Log($"Pulse: {c.name}, moving={moving}, next in {(moving ? moveInterval : stillInterval)}", c);
+        }
+
         if (waterCollider == null)
             return;
 
