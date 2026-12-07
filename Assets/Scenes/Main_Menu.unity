@@ -784,7 +784,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_Texture: {fileID: 8400000, guid: 118db97adf7c8874385fa81c32eaec9f, type: 2}
+  m_Texture: {fileID: 8400000, guid: 2242d389de03b9f42b923eb0dbc8f00e, type: 2}
   m_UVRect:
     serializedVersion: 2
     x: 0
@@ -5260,7 +5260,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0.5, y: 0.5}
   m_AnchorMax: {x: 0.5, y: 0.5}
-  m_AnchoredPosition: {x: -119.74193, y: -42.439}
+  m_AnchoredPosition: {x: -119.74193, y: -71}
   m_SizeDelta: {x: 266.5162, y: 50.567}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &915305220
@@ -10287,7 +10287,7 @@ VideoPlayer:
   m_TargetCameraAlpha: 1
   m_TargetCamera3DLayout: 0
   m_TargetCamera: {fileID: 0}
-  m_TargetTexture: {fileID: 8400000, guid: 118db97adf7c8874385fa81c32eaec9f, type: 2}
+  m_TargetTexture: {fileID: 8400000, guid: 2242d389de03b9f42b923eb0dbc8f00e, type: 2}
   m_TimeReference: 0
   m_TargetMaterialRenderer: {fileID: 0}
   m_TargetMaterialProperty: <noninit>
