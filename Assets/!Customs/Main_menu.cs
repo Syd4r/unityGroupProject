@@ -85,7 +85,7 @@ public class Main_menu : MonoBehaviour
         Cursor.SetCursor(null, hotspot, CursorMode.Auto);
         Cursor.lockState = CursorLockMode.Locked;
         Cursor.visible = false;
-        SceneManager.LoadScene("NewTrail");
+        SceneManager.LoadScene("SampleScene");
     }
     public void quitGame()
     {

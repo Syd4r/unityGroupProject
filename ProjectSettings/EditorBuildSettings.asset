@@ -9,9 +9,6 @@ EditorBuildSettings:
     path: Assets/Scenes/Main_Menu.unity
     guid: f09a4bbd50e17fe4eb60e46993cd3dde
   - enabled: 1
-    path: Assets/Scenes/NewTrail.unity
-    guid: f83662cda60daa541a18ad6d6dbf15b0
-  - enabled: 1
     path: Assets/Scenes/SampleScene.unity
     guid: 99c9720ab356a0642a771bea13969a05
   m_configObjects:

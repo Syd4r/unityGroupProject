@@ -92,9 +92,6 @@ public class UnicycleController : MonoBehaviour
     public UnityEvent onCroak;
     public UnityEvent onRespawn;
 
-    CheckpointManager checkpointManager;
-    Coroutine respawnCoroutine;
-
     // ---- Read these from your UI (charge bars, speed, lean meter) ----
     // Charge per KEY, so the HUD bars labelled Q / E / A / D show the key being pressed
     public float QCharge => charge[FL];
@@ -132,63 +129,6 @@ public class UnicycleController : MonoBehaviour
         noiseSeed = Random.value * 100f;
         startPos = transform.position;
         startRot = transform.rotation;
-    }
-
-    public void SetCheckpointManager(CheckpointManager manager)
-    {
-        checkpointManager = manager;
-    }
-
-    public void RegisterCheckpoint(Transform checkpoint)
-    {
-        if (checkpoint == null)
-        {
-            Debug.LogError("Cannot register a null unicycle checkpoint.", this);
-            return;
-        }
-
-        respawnPoint = checkpoint;
-        if (checkpointManager != null)
-            checkpointManager.SetCheckpoint(checkpoint);
-        else if (CheckpointManager.Instance != null)
-        {
-            checkpointManager = CheckpointManager.Instance;
-            checkpointManager.SetCheckpoint(checkpoint);
-        }
-    }
-
-    public void ResetAt(Vector3 position, Quaternion rotation)
-    {
-        if (rb == null)
-            rb = GetComponent<Rigidbody>();
-        if (rb == null)
-        {
-            Debug.LogError("UnicycleController requires a Rigidbody to respawn.", this);
-            return;
-        }
-
-        if (respawnCoroutine != null)
-        {
-            StopCoroutine(respawnCoroutine);
-            respawnCoroutine = null;
-        }
-
-        rb.position = position;
-        rb.rotation = rotation;
-        transform.SetPositionAndRotation(position, rotation);
-        SetVelocity(Vector3.zero);
-
-        speed = lean = leanVelocity = yawVelocity = 0f;
-        lastPedal = -1;
-        for (int i = 0; i < 4; i++)
-        {
-            charge[i] = 0f;
-            wasHeld[i] = false;
-        }
-        if (leanPivot) leanPivot.localRotation = Quaternion.identity;
-
-        fallen = false;
-        onRespawn?.Invoke();
     }
 
     void Update()
@@ -295,23 +235,27 @@ public class UnicycleController : MonoBehaviour
         SetVelocity(new Vector3(0f, GetVelocity().y, 0f));
         if (leanPivot) leanPivot.localRotation = Quaternion.Euler(0f, 0f, -Mathf.Sign(lean) * 90f); // flop over
         onCroak?.Invoke();
-        respawnCoroutine = StartCoroutine(RespawnAfterDelay());
+        StartCoroutine(RespawnAfterDelay());
     }
 
     IEnumerator RespawnAfterDelay()
     {
         yield return new WaitForSeconds(respawnDelay);
 
-        respawnCoroutine = null;
-        if (checkpointManager != null)
-        {
-            checkpointManager.RespawnPlayer();
-            yield break;
-        }
-
         Vector3 pos = respawnPoint ? respawnPoint.position : startPos;
         Quaternion rot = respawnPoint ? respawnPoint.rotation : startRot;
-        ResetAt(pos, rot);
+        rb.position = pos;
+        rb.rotation = rot;
+        transform.SetPositionAndRotation(pos, rot);
+        SetVelocity(Vector3.zero);
+
+        speed = lean = leanVelocity = yawVelocity = 0f;
+        lastPedal = -1;
+        for (int i = 0; i < 4; i++) { charge[i] = 0f; wasHeld[i] = false; }
+        if (leanPivot) leanPivot.localRotation = Quaternion.identity;
+
+        fallen = false;
+        onRespawn?.Invoke();
     }
 
     bool IsHeld(int i)

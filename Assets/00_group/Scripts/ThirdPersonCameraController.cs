@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 public class ThirdPersonCameraController : MonoBehaviour
@@ -17,20 +18,15 @@ public class ThirdPersonCameraController : MonoBehaviour
 
     private void Awake()
     {
-        yaw = transform.eulerAngles.y;
-        pitch = Mathf.Clamp(startingPitch, minPitch, maxPitch);
-    }
-
-    public void SetTarget(Transform newTarget)
-    {
-        if (newTarget == null)
+        if (target == null)
         {
-            Debug.LogError("ThirdPersonCameraController cannot follow a null target.", this);
-            return;
+            enabled = false;
+            throw new InvalidOperationException(
+                "ThirdPersonCameraController requires a target transform.");
         }
 
-        target = newTarget;
-        positionVelocity = Vector3.zero;
+        yaw = transform.eulerAngles.y;
+        pitch = Mathf.Clamp(startingPitch, minPitch, maxPitch);
     }
 
     private void Update()
@@ -45,13 +41,6 @@ public class ThirdPersonCameraController : MonoBehaviour
 
     private void LateUpdate()
     {
-        if (target == null)
-        {
-            Debug.LogError("ThirdPersonCameraController requires a target transform.", this);
-            enabled = false;
-            return;
-        }
-
         Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
         Vector3 focusPoint = target.position + Vector3.up * targetHeight;
         Vector3 desiredPosition = focusPoint - rotation * Vector3.forward * distance;
