@@ -22,7 +22,11 @@ public class WaterVolume : MonoBehaviour
         new Dictionary<Collider, FrogController>();
 
     public ParticleSystem ripple;
+<<<<<<< HEAD
     public float stillInterval = 1.5f;
+=======
+    public float stillInterval = 1.0f;
+>>>>>>> parent of fc5dd78 (Revert "Particle")
     public float moveInterval = .3f;
     public float minSpeed = .6f;
     public float yOffset = .01f;
