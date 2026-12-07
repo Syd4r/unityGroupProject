@@ -2294,6 +2294,7 @@ MonoBehaviour:
   time: 0
   bestTime: Infinity
   isFinished: 0
+  frogPrefab: {fileID: 100100000, guid: 350d9589d2b5a39468db97688d2f7725, type: 3}
   playerTransform: {fileID: 698507602}
 --- !u!4 &837356566
 Transform:

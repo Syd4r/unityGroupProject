@@ -4,19 +4,24 @@ public class CheckPointCollision : MonoBehaviour
 {
     public CheckpointManager checkpointManager;
     public bool isFinishLine = false;
+
     private void OnTriggerEnter(Collider other)
     {
-        if (other.CompareTag("Player"))
+        CheckpointManager manager = checkpointManager != null
+            ? checkpointManager
+            : CheckpointManager.Instance;
+        if (manager == null)
         {
-            if (isFinishLine)
-            {
-                checkpointManager.FinishLevel();
-            }
-            else
-            {
-                checkpointManager.checkpointPosition = transform;
-            }
+            Debug.LogError("A CheckpointManager is required for frog checkpoints.", this);
+            return;
         }
-        Debug.Log("Checkpoint reached: " + transform.name);
+
+        if (!manager.IsActiveRider(other.transform))
+            return;
+
+        if (isFinishLine)
+            manager.FinishLevel();
+        else
+            manager.SetCheckpoint(transform);
     }
 }
