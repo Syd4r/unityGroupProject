@@ -45,27 +45,28 @@ public class Main_menu : MonoBehaviour
         instpages[pagenum].SetActive(false);
         pagenum++;
         instpages[pagenum].SetActive(true);
-        /*
-        if (pagenum == x)
+        
+        if (pagenum == 14)
         {
             instnext.SetActive(false);
         }
-        */
     }
     public void prevPage()
     {
-        /*
-        if (pagenum == x)
+        if (pagenum == 14)
         {
             instnext.SetActive(false);
         }
-        */
         instpages[pagenum].SetActive(false);
         pagenum--;
         instpages[pagenum].SetActive(true);
         if (pagenum == 0)
         {
             instprev.SetActive(false);
+        }
+        else if (pagenum == 13)
+        {
+            instnext.SetActive(true);
         }
     }
     public void resetPages()
