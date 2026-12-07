@@ -7,15 +7,15 @@ using UnityEngine.InputSystem;
 
 /// <summary>
 /// QWOP-style unicycle for Frogathon. Keys match the frog's legs on the keyboard:
-///   Q = back-left leg     E = back-right leg     (top row = back legs)
-///   A = front-left leg    D = front-right leg    (bottom row = front legs)
+///   Q = front-left leg    E = front-right leg    (top row = front legs: balance & steer)
+///   A = back-left leg     D = back-right leg     (bottom row = back legs: pedal)
 ///
-///   Q / E  = hold to charge, release to pedal. Alternate Q, E, Q, E: each leg tips you
+///   A / D  = hold to charge, release to pedal. Alternate A, D, A, D: each leg tips you
 ///            slightly to its side, so a steady rhythm keeps you balanced.
-///   A / D  = stick a front leg out to shift your weight that way (A = left, D = right).
-///            Falling right? Press A. Falling left? Press D.
-///   A + D  = T-pose: much steadier, but slower.
-/// Leaning steers like a real unicycle: lean right to turn right. Riding faster keeps you
+///   Q / E  = stick a front leg out to shift your weight that way (Q = left, E = right).
+///            Falling right? Press Q. Falling left? Press E.
+///   Q + E  = T-pose: much steadier, but slower.
+/// Steering: hold E to turn right, Q to turn left (leaning adds a little). Riding faster keeps you
 /// more stable. Every lean is recoverable if you react before the Fall Angle.
 /// Lean past the fall angle and the frog croaks, then respawns at the last checkpoint.
 ///
@@ -31,7 +31,7 @@ public class UnicycleController : MonoBehaviour
     [Tooltip("Wheel mesh, spun to match speed (spins around its local X axis).")]
     public Transform wheel;
     public float wheelRadius = 0.35f;
-    [Tooltip("Optional: front leg bones/objects, rotated outward when A / D are held.")]
+    [Tooltip("Optional: front leg bones/objects, rotated outward when Q / E are held.")]
     public Transform frontLegLeft;
     public Transform frontLegRight;
     public float frontLegOutAngle = 80f;
@@ -40,7 +40,7 @@ public class UnicycleController : MonoBehaviour
     [Tooltip("Seconds of holding a key to reach full charge.")]
     public float chargeTime = 0.6f;
 
-    [Header("Pedaling (Q / E back legs)")]
+    [Header("Pedaling (A / D back legs)")]
     [Tooltip("Speed added by a fully charged pedal.")]
     public float pedalPower = 4f;
     [Tooltip("Taps below this charge do nothing.")]
@@ -53,9 +53,15 @@ public class UnicycleController : MonoBehaviour
     [Tooltip("Speed lost per second.")]
     public float rollingDrag = 0.6f;
 
-    [Header("Steering (lean to turn)")]
-    [Tooltip("Degrees per second of turning for each degree of lean, at full speed. 0 = no steering.")]
-    public float turnRate = 3f;
+    [Header("Steering")]
+    [Tooltip("Turning from holding Q / E directly (degrees per second). Main steering control.")]
+    public float keyTurnRate = 40f;
+    [Tooltip("Extra turning from leaning (degrees per second, per degree of lean). Keep small, around 0.5.")]
+    public float turnRate = 0.5f;
+    [Tooltip("Fastest you can ever turn (degrees per second). Lower = calmer steering.")]
+    public float maxTurnSpeed = 50f;
+    [Tooltip("How quickly turning ramps up and down. Lower = smoother, higher = snappier.")]
+    public float turnSmoothing = 5f;
 
     [Header("Balance")]
     [Tooltip("How fast a lean grows on its own. Higher = harder.")]
@@ -74,7 +80,7 @@ public class UnicycleController : MonoBehaviour
     [Tooltip("Lean (degrees) at which you fall.")]
     public float fallAngle = 35f;
 
-    [Header("T-pose (A + D)")]
+    [Header("T-pose (Q + E)")]
     public float tPoseWobbleMultiplier = 0.3f;
     public float tPoseExtraDamping = 3f;
     public float tPoseExtraDrag = 2f;
@@ -87,27 +93,29 @@ public class UnicycleController : MonoBehaviour
     public UnityEvent onRespawn;
 
     // ---- Read these from your UI (charge bars, speed, lean meter) ----
-    public float QCharge => charge[Q];
-    public float ECharge => charge[E];
-    public float ACharge => charge[A];
-    public float DCharge => charge[D];
+    // Charge per KEY, so the HUD bars labelled Q / E / A / D show the key being pressed
+    public float QCharge => charge[FL];
+    public float ECharge => charge[FR];
+    public float ACharge => charge[BL];
+    public float DCharge => charge[BR];
     public float Speed => speed;
     public float Lean => lean;               // degrees, + = right
     public bool IsTPose { get; private set; }
     public bool HasFallen => fallen;
 
-    const int Q = 0, E = 1, A = 2, D = 3;
+    // Legs: back-left, back-right (pedal), front-left, front-right (balance/steer)
+    const int BL = 0, BR = 1, FL = 2, FR = 3;
 #if ENABLE_INPUT_SYSTEM
-    static readonly Key[] keys = { Key.Q, Key.E, Key.A, Key.D };
+    static readonly Key[] keys = { Key.A, Key.D, Key.Q, Key.E };          // BL, BR, FL, FR
 #else
-    static readonly KeyCode[] keys = { KeyCode.Q, KeyCode.E, KeyCode.A, KeyCode.D };
+    static readonly KeyCode[] keys = { KeyCode.A, KeyCode.D, KeyCode.Q, KeyCode.E }; // BL, BR, FL, FR
 #endif
 
     Rigidbody rb;
     readonly float[] charge = new float[4];
     readonly bool[] wasHeld = new bool[4];
     int lastPedal = -1;
-    float speed, lean, leanVelocity;
+    float speed, lean, leanVelocity, yawVelocity;
     bool fallen;
     float noiseSeed;
     Vector3 startPos;
@@ -132,7 +140,7 @@ public class UnicycleController : MonoBehaviour
         {
             bool held = IsHeld(i);
 
-            if (i == Q || i == E)
+            if (i == BL || i == BR)
             {
                 // Back legs: charge while held, pedal on release
                 if (held) charge[i] = Mathf.Min(1f, charge[i] + dt / chargeTime);
@@ -148,7 +156,7 @@ public class UnicycleController : MonoBehaviour
             wasHeld[i] = held;
         }
 
-        IsTPose = IsHeld(A) && IsHeld(D);
+        IsTPose = IsHeld(FL) && IsHeld(FR);
         UpdateVisuals(dt);
     }
 
@@ -163,7 +171,7 @@ public class UnicycleController : MonoBehaviour
 
         leanVelocity += tipStrength * lean * dt;
         leanVelocity += noise * dt;
-        leanVelocity += (charge[D] - charge[A]) * legCorrection * dt;
+        leanVelocity += (charge[FR] - charge[FL]) * legCorrection * dt;
         leanVelocity -= speedStability * (speed / maxSpeed) * lean * dt; // speed helps you stay up
 
         float damping = leanDamping + (IsTPose ? tPoseExtraDamping : 0f);
@@ -177,12 +185,14 @@ public class UnicycleController : MonoBehaviour
         float drag = rollingDrag + (IsTPose ? tPoseExtraDrag : 0f);
         speed = Mathf.Max(0f, speed - drag * dt);
 
-        // Steering: leaning turns you that way, more so the faster you go (like a real unicycle)
-        if (turnRate != 0f && speed > 0.01f)
-        {
-            float yaw = lean * turnRate * (speed / maxSpeed) * dt;
-            rb.rotation = rb.rotation * Quaternion.Euler(0f, yaw, 0f);
-        }
+        // Steering: mostly from holding Q / E, plus a little from leaning.
+        // Smoothed and capped so turns are calm and predictable. Full steering from half speed up.
+        float speedFactor = Mathf.Clamp01(speed / (maxSpeed * 0.5f));
+        float targetYaw = ((charge[FR] - charge[FL]) * keyTurnRate + lean * turnRate) * speedFactor;
+        targetYaw = Mathf.Clamp(targetYaw, -maxTurnSpeed, maxTurnSpeed);
+        yawVelocity = Mathf.Lerp(yawVelocity, targetYaw, 1f - Mathf.Exp(-turnSmoothing * dt));
+        if (Mathf.Abs(yawVelocity) > 0.01f)
+            rb.rotation = rb.rotation * Quaternion.Euler(0f, yawVelocity * dt, 0f);
 
         Vector3 v = transform.forward * speed;
         v.y = GetVelocity().y; // keep gravity
@@ -193,9 +203,9 @@ public class UnicycleController : MonoBehaviour
     {
         if (c < minPedalCharge) return;
 
-        // Predictable wobble: Q (left leg) tips you left, E (right leg) tips you right.
-        // Alternating Q, E, Q, E cancels out; pressing the same leg twice tips you to that side.
-        float side = leg == Q ? -1f : 1f;
+        // Predictable wobble: A (left leg) tips you left, D (right leg) tips you right.
+        // Alternating A, D, A, D cancels out; pressing the same leg twice tips you to that side.
+        float side = leg == BL ? -1f : 1f;
         float power = pedalPower * c;
         float wobble = pedalWobble * c * 0.5f;
 
@@ -214,8 +224,8 @@ public class UnicycleController : MonoBehaviour
     {
         if (leanPivot) leanPivot.localRotation = Quaternion.Euler(0f, 0f, -lean);
         if (wheel) wheel.Rotate(Vector3.right, speed / wheelRadius * Mathf.Rad2Deg * dt, Space.Self);
-        if (frontLegLeft) frontLegLeft.localRotation = Quaternion.Euler(0f, 0f, charge[A] * frontLegOutAngle);
-        if (frontLegRight) frontLegRight.localRotation = Quaternion.Euler(0f, 0f, -charge[D] * frontLegOutAngle);
+        if (frontLegLeft) frontLegLeft.localRotation = Quaternion.Euler(0f, 0f, charge[FL] * frontLegOutAngle);
+        if (frontLegRight) frontLegRight.localRotation = Quaternion.Euler(0f, 0f, -charge[FR] * frontLegOutAngle);
     }
 
     void Croak()
@@ -239,7 +249,7 @@ public class UnicycleController : MonoBehaviour
         transform.SetPositionAndRotation(pos, rot);
         SetVelocity(Vector3.zero);
 
-        speed = lean = leanVelocity = 0f;
+        speed = lean = leanVelocity = yawVelocity = 0f;
         lastPedal = -1;
         for (int i = 0; i < 4; i++) { charge[i] = 0f; wasHeld[i] = false; }
         if (leanPivot) leanPivot.localRotation = Quaternion.identity;
